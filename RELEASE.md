@@ -125,7 +125,7 @@ gh repo edit bahruzmammaddev/spotify-playlist-cleaner \
   --add-topic spotify --add-topic playlist-cleaner --add-topic cli --add-topic oauth-pkce
 ```
 
-**Why `~/.npmrc` only:** npm config writes to your home directory, never to the repository. A token in `.env`, `package.json`, or git history is a credential leak; rotate it immediately in npmjs.com → Access Tokens. Prefer Trusted Publishing (OIDC, issue `#8`) for CI so no long-lived token exists.
+**Why `~/.npmrc` only:** npm config writes to your home directory, never to the repository. A token in `.env`, `package.json`, git history, or chat/logs is a credential leak; revoke and rotate it immediately in npmjs.com → Access Tokens. See `SECURITY.md` for the credential policy and private vulnerability reporting. Prefer Trusted Publishing (OIDC, issue `#8`) for CI so no long-lived token exists.
 
 ### 3.1 Pre-publish checks
 

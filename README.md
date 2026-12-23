@@ -74,7 +74,7 @@ npm pack --dry-run
 npm publish --access public
 ```
 
-`package.json` `"files"` includes only `bin/`, `src/`, `public/`, `README.md`, `AGENTS.md`, `.env.example` (plus `package.json` automatically). `.env` and `backups/` are never packed.
+`package.json` `"files"` includes only `bin/`, `src/`, `public/`, `README.md`, `AGENTS.md`, `CHANGELOG.md`, `SECURITY.md`, `.env.example` (plus `package.json` automatically). `.env`, `.npmrc`, and `backups/` are never packed.
 
 ## Web UI
 
@@ -135,21 +135,28 @@ cd /tmp/opencode && npx -y spotify-playlist-cleaner --help
 
 Tracked as GitHub issues: https://github.com/bahruzmammaddev/spotify-playlist-cleaner/issues
 
-- **Spotify 403 `Active premium subscription required for the owner of the app`** — Personal-tier requirement enforced server-side on the app owner account; wait a few hours after activating Premium, use an eligible free trial, use a Premium-owned Client ID with your email in User Management, or use the free pasted-track metadata mode. No 3rd-party API can bypass it (`#13`).
-- **npm publish 2FA blocker (E403)** — `npm publish` currently requires a one-time OTP or a granular token with bypass 2FA; `#1` / `#2` / `#8` (Trusted Publishing via OIDC).
-- **CLI parity** for `auto-fix` and read-only `enrich` (`#3`), **auto token refresh on 401** (`#4`).
-- **Backup rotation + restore/undo** (`#5`), **multi-market AZ preview** (`#6`), **persistent metadata cache** (`#9`).
-- **CI test/pack/executable-bit checks** (`#7`), **optional watch mode** (`#10`), **naming lint & API quota docs** (`#11`, `#12`).
+**Current release (v1.3.3) — done:**
+- CLI + PKCE web UI + `npx` / `npx github:` packaging (`#1`, `#2`, `#14` resolved); February 2026 `/items` API migration.
+- Free AZ/broken-track auto-fix, read-only MusicBrainz + iTunes enrichment, token-free pasted-track mode.
+- Silent in-memory token auto-refresh on 401 (`#4` resolved), multi-user tier guidance, automatic 403 fallback, UI auto-update.
+
+**Open for future updates:**
+- **Spotify 403 `Active premium subscription required for the owner of the app` (`#13`)** — Spotify-side Personal-tier account policy, not a code bug. Activate Premium on the app owner (allow hours to propagate), use an eligible free trial, or use a Premium-owned Client ID with your email in User Management. No 3rd-party API can bypass it; the free pasted-track metadata mode works regardless.
+- **CLI parity** for `auto-fix` and read-only `enrich` (`#3`).
+- **Backup rotation + restore/undo** (`#5`), **multi-market AZ preview** (`#6`), **persistent metadata cache** (`#9`), **optional watch mode** (`#10`).
+- **CI test/pack/executable-bit checks** (`#7`), **Trusted Publishing via OIDC** (`#8`), **naming lint & API quota docs** (`#11`, `#12`).
 
 ## Maintenance & release management
 
-- **Single source of truth:** `README.md`, `AGENTS.md`, and `RELEASE.md` live in the repo and are packed verbatim into npm (`"files"`), so GitHub and npmjs.com stay in sync on every publish. Keep `package.json` `version`, the `v<version>` git tag, and the npm version equal.
-- **Registry metadata:** `repository`, `homepage`, `bugs`, `keywords`, `description`, `author`, and `publishConfig.access=public` in `package.json` populate the npm page; GitHub repo description/topics/homepage mirror them.
-- **npm credentials (management detail):** authenticate with `npm login` or a granular access token stored **only in `~/.npmrc`** (`npm config set //registry.npmjs.org/:_authToken=<token>`). Never put a token in `.env`, `package.json`, git, or `backups/`. Rotate/revoke the token in npmjs.com → Access Tokens if exposed; prefer Trusted Publishing (OIDC, issue `#8`) over long-lived tokens.
+- **Single source of truth:** `README.md`, `AGENTS.md`, `CHANGELOG.md`, and `SECURITY.md` live in the repo and are packed verbatim into npm (`"files"`), so GitHub and npmjs.com stay in sync on every publish. `RELEASE.md` is the full operator runbook.
+- **Version sync check:** `package.json.version` == `git describe --tags` == `npm view spotify-playlist-cleaner version` == `dist-tags.latest`. For v1.3.3 all four are `1.3.3`; GitHub description and `package.json.description` are identical.
+- **Registry metadata:** `repository`, `homepage`, `bugs`, `keywords`, `description`, `author`, and `publishConfig.access=public` in `package.json` populate the npm page; GitHub repo description/topics/homepage mirror them (`gh repo edit bahruzmammaddev/spotify-playlist-cleaner ...`).
+- **npm credentials (management detail):** 2FA is enabled on the account; authenticate with `npm login` or a granular access token stored **only in `~/.npmrc`** (`npm config set //registry.npmjs.org/:_authToken=<token>`). Never put a token in `.env`, `package.json`, git, or `backups/`. If a token is pasted into chat/logs, revoke and rotate it immediately in npmjs.com → Access Tokens; prefer Trusted Publishing (OIDC, issue `#8`) over long-lived tokens.
 - **2FA / staged publishing:** new 2FA-protected releases may create a `0.0.0-stage` placeholder and hold the real version for review (`E409 Cannot publish over previously staged version`). Approve it with `npm stage approve <stage-id> --otp=<code>` or on npmjs.com → Staged Packages, then ensure `npm dist-tag add <pkg>@<version> latest`. See `RELEASE.md §3.3`. If a version is stuck in review, bump to the next patch rather than republishing the same number.
-- **Versioning & tags:** `main` is always publishable; tag `v<version>` on each release (`git tag -a v1.3.2 -m ... && git push origin v1.3.2`). Publish checks: `chmod +x bin/cli.mjs` → `npm test` → `npm pack --dry-run` → `npm publish --access public` (`prepublishOnly` runs `npm test`). Post-publish verify from outside the repo with `npx -y spotify-playlist-cleaner --help` and `... ui`.
-- **Issue triage:** roadmap and known blockers are tracked at https://github.com/bahruzmammaddev/spotify-playlist-cleaner/issues (`#1`/`#2` npm publish, `#13` Spotify Premium 403, `#14` staged publishing, `#3`–`#12` enhancements). Close an issue only after the corresponding release verification passes.
+- **Publish workflow:** `chmod +x bin/cli.mjs` → `npm test` → `npm pack --dry-run` → `git add <explicit paths>` → commit → `git push origin main` → `git tag -a v<version>` + `git push origin v<version>` → `npm publish --access public` (`prepublishOnly` runs `npm test`). Verify from outside the repo with `npx -y spotify-playlist-cleaner --help` and `... ui`.
+- **Issue triage:** roadmap and known blockers are at https://github.com/bahruzmammaddev/spotify-playlist-cleaner/issues. Close an issue only after the corresponding release verification passes; see `CHANGELOG.md` for the version history.
 - **Deprecate / unpublish:** prefer `npm deprecate spotify-playlist-cleaner@<bad-version> "<reason>"` over `npm unpublish` (npm permanently blocks reusing unpublished versions). Never delete git tags/history to hide a bad release; publish a fix and document it.
+- **Security & reporting:** see [SECURITY.md](SECURITY.md) for token handling rules and how to report a vulnerability privately.
 
 ## Safety notes
 
