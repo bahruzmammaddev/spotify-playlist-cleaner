@@ -141,6 +141,16 @@ Tracked as GitHub issues: https://github.com/bahruzmammaddev/spotify-playlist-cl
 - **Backup rotation + restore/undo** (`#5`), **multi-market AZ preview** (`#6`), **persistent metadata cache** (`#9`).
 - **CI test/pack/executable-bit checks** (`#7`), **optional watch mode** (`#10`), **naming lint & API quota docs** (`#11`, `#12`).
 
+## Maintenance & release management
+
+- **Single source of truth:** `README.md`, `AGENTS.md`, and `RELEASE.md` live in the repo and are packed verbatim into npm (`"files"`), so GitHub and npmjs.com stay in sync on every publish. Keep `package.json` `version`, the `v<version>` git tag, and the npm version equal.
+- **Registry metadata:** `repository`, `homepage`, `bugs`, `keywords`, `description`, `author`, and `publishConfig.access=public` in `package.json` populate the npm page; GitHub repo description/topics/homepage mirror them.
+- **npm credentials (management detail):** authenticate with `npm login` or a granular access token stored **only in `~/.npmrc`** (`npm config set //registry.npmjs.org/:_authToken=<token>`). Never put a token in `.env`, `package.json`, git, or `backups/`. Rotate/revoke the token in npmjs.com → Access Tokens if exposed; prefer Trusted Publishing (OIDC, issue `#8`) over long-lived tokens.
+- **2FA / staged publishing:** new 2FA-protected releases may create a `0.0.0-stage` placeholder and hold the real version for review (`E409 Cannot publish over previously staged version`). Approve it with `npm stage approve <stage-id> --otp=<code>` or on npmjs.com → Staged Packages, then ensure `npm dist-tag add <pkg>@<version> latest`. See `RELEASE.md §3.3`. If a version is stuck in review, bump to the next patch rather than republishing the same number.
+- **Versioning & tags:** `main` is always publishable; tag `v<version>` on each release (`git tag -a v1.3.2 -m ... && git push origin v1.3.2`). Publish checks: `chmod +x bin/cli.mjs` → `npm test` → `npm pack --dry-run` → `npm publish --access public` (`prepublishOnly` runs `npm test`). Post-publish verify from outside the repo with `npx -y spotify-playlist-cleaner --help` and `... ui`.
+- **Issue triage:** roadmap and known blockers are tracked at https://github.com/bahruzmammaddev/spotify-playlist-cleaner/issues (`#1`/`#2` npm publish, `#13` Spotify Premium 403, `#14` staged publishing, `#3`–`#12` enhancements). Close an issue only after the corresponding release verification passes.
+- **Deprecate / unpublish:** prefer `npm deprecate spotify-playlist-cleaner@<bad-version> "<reason>"` over `npm unpublish` (npm permanently blocks reusing unpublished versions). Never delete git tags/history to hide a bad release; publish a fix and document it.
+
 ## Safety notes
 
 - Always run a dry-run (`check`, `scan tracks & backup`, or `account dry-run`) before any delete.

@@ -111,6 +111,22 @@ git push origin v1.0.0
 
 ## 3. npm registry publishing (`npx` ready)
 
+### 3.0 Token & metadata management
+
+```bash
+# Granular token (Bypass 2FA for this package) stored OUTSIDE the repo:
+npm config set //registry.npmjs.org/:_authToken=<token>
+npm whoami
+
+# Keep GitHub + npm metadata in sync via package.json (repository, homepage, bugs, keywords, description, publishConfig)
+gh repo edit bahruzmammaddev/spotify-playlist-cleaner \
+  --description "Audit and remove unplayable tracks from a Spotify playlist with a CLI, web UI, OAuth PKCE, backup, dry-run, free AZ auto-fix and read-only catalog enrichment." \
+  --homepage "https://www.npmjs.com/package/spotify-playlist-cleaner" \
+  --add-topic spotify --add-topic playlist-cleaner --add-topic cli --add-topic oauth-pkce
+```
+
+**Why `~/.npmrc` only:** npm config writes to your home directory, never to the repository. A token in `.env`, `package.json`, or git history is a credential leak; rotate it immediately in npmjs.com → Access Tokens. Prefer Trusted Publishing (OIDC, issue `#8`) for CI so no long-lived token exists.
+
 ### 3.1 Pre-publish checks
 
 ```bash
