@@ -11,11 +11,13 @@ import {
   classifyEntry,
   createCache,
   extractPlaylistId,
+  formatSpotifyError,
   fetchItunes,
   fetchMusicBrainz,
   isTrackUri,
   mergeEnrichment,
   normalizeMetadataQuery,
+  parsePastedTracks,
   safeBackupPath,
   spotifyFetch,
   suggestPlaylistMetadata,
@@ -98,7 +100,8 @@ async function getMe(token) {
 
 async function getPlaylists(token) {
   const playlists = [];
-  let url = `${API}/me/playlists?limit=50&fields=items(id,name,owner(id),tracks(total)),next`;
+  // Why `items(total)`: Feb 2026 renamed playlist `tracks` -> `items`.
+  let url = `${API}/me/playlists?limit=50&fields=items(id,name,owner(id),items(total)),next`;
   while (url) {
     const data = await spotifyFetch(token, url);
     for (const p of data.items || []) {
@@ -106,7 +109,7 @@ async function getPlaylists(token) {
         id: p.id,
         name: p.name,
         ownerId: p.owner?.id || null,
-        total: p.tracks?.total ?? 0,
+        total: p.items?.total ?? p.tracks?.total ?? 0,
       });
     }
     url = data.next;
@@ -115,8 +118,10 @@ async function getPlaylists(token) {
 }
 
 async function collectTracks(token, playlistId, market, includeLocal) {
-  // Why `fields`: smaller responses reduce rate-limiting on large playlists.
-  let url = `${API}/playlists/${encodeURIComponent(playlistId)}/tracks?market=${encodeURIComponent(market)}&limit=100&fields=items(track(uri,name,artists(name),is_playable,restrictions),is_local),next`;
+  // Why `/items` instead of `/tracks`:
+  // Spotify's Feb 2026 migration removed GET /playlists/{id}/tracks and renamed
+  // the entry field `track` -> `item` (classifyEntry accepts both).
+  let url = `${API}/playlists/${encodeURIComponent(playlistId)}/items?market=${encodeURIComponent(market)}&limit=100&fields=items(item(uri,name,artists(name),is_playable,restrictions),is_local),next`;
   const items = [];
   while (url) {
     const data = await spotifyFetch(token, url);
@@ -173,9 +178,11 @@ async function enrichCollected(items, { maxItems = 40, genre = "hiphop" } = {}) 
 async function deleteUris(token, playlistId, uris) {
   const chunks = chunkUris(uris);
   for (const chunk of chunks) {
-    await spotifyFetch(token, `${API}/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+    // Why `/items` + `{ items }`: Feb 2026 replaced DELETE /playlists/{id}/tracks
+    // (body `tracks`) with DELETE /playlists/{id}/items (body `items`).
+    await spotifyFetch(token, `${API}/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: "DELETE",
-      body: JSON.stringify({ tracks: chunk.map((uri) => ({ uri })) }),
+      body: JSON.stringify({ items: chunk.map((uri) => ({ uri })) }),
     });
   }
   return chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -279,7 +286,9 @@ export function startServer() {
         });
         const tokenData = await tokenRes.json();
         if (!tokenRes.ok) {
-          return sendJson(res, 400, { error: tokenData.error_description || tokenData.error || "Token exchange failed" });
+          const detail = tokenData.error_description || tokenData.error || "Token exchange failed";
+          const friendly = formatSpotifyError(tokenRes.status, detail);
+          return sendJson(res, friendly.code ? 403 : 400, { error: friendly.message });
         }
 
         authState.token = tokenData.access_token;
@@ -369,7 +378,8 @@ export function startServer() {
 
       // Why /api/enrich is separate and strictly read-only:
       // free MusicBrainz/iTunes APIs enrich metadata but cannot edit playlists.
-      // No backup is written and no DELETE is called here.
+      // WORKS WITHOUT SPOTIFY when `tracks` (pasted "Artist - Title" lines) is
+      // supplied — a genuinely free path if the app owner lacks Premium.
       if (req.method === "POST" && reqUrl.pathname === "/api/enrich") {
         const body = await readBody(req);
         const token = String(body.SPOTIFY_TOKEN || "").trim() || authState.token;
@@ -377,11 +387,23 @@ export function startServer() {
         const market = String(body.SPOTIFY_MARKET || "AZ").trim() || "AZ";
         const includeLocal = Boolean(body.includeLocal);
         const genre = String(body.genre || "").trim() || "hiphop";
+        const pasted = typeof body.tracks === "string" ? parsePastedTracks(body.tracks) : [];
 
-        if (!token) return sendJson(res, 401, { error: "Login with Spotify or provide SPOTIFY_TOKEN" });
-        if (!playlistId) return sendJson(res, 400, { error: "Valid playlist URL or ID is required" });
+        let items;
+        let backupPath = null;
+        if (pasted.length > 0) {
+          items = pasted;
+          backupPath = await writeBackup(items, body.BACKUP_PATH || "backups/pasted-catalog.json");
+        } else {
+          if (!token) {
+            return sendJson(res, 401, {
+              error: "Login with Spotify, provide SPOTIFY_TOKEN, or paste track lines in the metadata box",
+            });
+          }
+          if (!playlistId) return sendJson(res, 400, { error: "Valid playlist URL or ID is required" });
+          items = await collectTracks(token, playlistId, market, includeLocal);
+        }
 
-        const items = await collectTracks(token, playlistId, market, includeLocal);
         const enriched = await enrichCollected(items, { genre });
         return sendJson(res, 200, {
           playlistId,
@@ -390,6 +412,8 @@ export function startServer() {
           sources: enriched.sources,
           suggested: enriched.suggested,
           items: enriched.items,
+          backupPath,
+          mode: pasted.length > 0 ? "pasted-free" : "spotify",
           readOnly: true,
         });
       }
@@ -509,8 +533,8 @@ export function startServer() {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("Not found");
     } catch (err) {
-      const status = /BACKUP_PATH|invalid|required|no deletable/i.test(err?.message || "") ? 400 : 500;
-      sendJson(res, status, { error: err?.message || "Internal error" });
+      const status = err?.status || (/BACKUP_PATH|invalid|required|no deletable/i.test(err?.message || "") ? 400 : 500);
+      sendJson(res, status, { error: err?.message || "Internal error", ...(err?.code ? { code: err.code } : {}) });
     }
   });
 

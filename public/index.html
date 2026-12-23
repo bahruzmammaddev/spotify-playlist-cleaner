@@ -132,9 +132,14 @@
   <section id="metadata-box">
     <h2>06 / catalog metadata (free, read-only)</h2>
     <p class="muted">musicbrainz + itunes search are free and enrich track/artist metadata only — they cannot edit playlists. no paid/premium api used. suggested name/description is docs-only.</p>
+    <p class="muted">spotify personal apps require an active premium subscription on the app owner account. without it, paste <code>artist - title</code> lines below for free read-only catalog metadata (no spotify api call, backup written under backups/).</p>
     <div class="row" style="margin-top:12px">
       <label class="row" style="margin:0"><input id="auto-enrich" type="checkbox" /> auto-enrich on scan</label>
       <label class="row" style="margin:0">genre <input id="genre" type="text" value="hiphop" style="width:140px;margin:0" /></label>
+    </div>
+    <div style="margin-top:12px">
+      <label for="pasted-tracks">or paste track lines (artist - title, one per line, no spotify login needed)</label><br />
+      <textarea id="pasted-tracks" rows="5" style="width:100%;margin-top:6px" placeholder="DJ Shadow - Midnight in a Perfect World&#10;A Tribe Called Quest - Can I Kick It?"></textarea>
     </div>
     <div class="toolbar">
       <button id="enrich-btn" type="button">find metadata</button>

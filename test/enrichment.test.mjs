@@ -5,11 +5,14 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  classifyEntry,
   createCache,
   fetchItunes,
   fetchMusicBrainz,
+  formatSpotifyError,
   mergeEnrichment,
   normalizeMetadataQuery,
+  parsePastedTracks,
   suggestPlaylistMetadata,
 } from "../src/lib.mjs";
 
@@ -89,6 +92,42 @@ test("suggestPlaylistMetadata: lowercase-only name and ~270-300 char description
   assert.equal(suggested.name, "for boom bap.");
   assert.match(suggested.description, /^[a-z0-9 .,:;'/-]+$/);
   assert.ok(suggested.description.length >= 270 && suggested.description.length <= 300, `len=${suggested.description.length}`);
+});
+
+test("Feb 2026 /items entry shape and actionable Premium 403", () => {
+  const entry = {
+    is_local: false,
+    item: {
+      uri: "spotify:track:abc1234567",
+      name: "Greyed Out",
+      artists: [{ name: "Local MC" }],
+      is_playable: false,
+      restrictions: { reason: "market" },
+    },
+  };
+  assert.deepEqual(classifyEntry(entry, false), {
+    uri: "spotify:track:abc1234567",
+    name: "Greyed Out",
+    artists: "Local MC",
+    reason: "not_playable",
+    deletable: true,
+  });
+
+  const err = formatSpotifyError(403, "Active premium subscription required for the owner of the app.");
+  assert.equal(err.status, 403);
+  assert.equal(err.code, "PREMIUM_REQUIRED");
+  assert.match(err.message, /app owner account/i);
+  assert.match(err.message, /pasted-track mode/i);
+});
+
+test("parsePastedTracks: free no-token catalog input", () => {
+  const parsed = parsePastedTracks(
+    "DJ Shadow - Midnight in a Perfect World\nhttps://open.spotify.com/track/4iV5W9uYEdYUVa79Axb7Rh\n",
+  );
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].artists, "DJ Shadow");
+  assert.equal(parsed[0].name, "Midnight in a Perfect World");
+  assert.equal(parsed[1].uri, "spotify:track:4iV5W9uYEdYUVa79Axb7Rh");
 });
 
 test("/api/enrich and /api/auto-fix reject unauthenticated requests", async () => {

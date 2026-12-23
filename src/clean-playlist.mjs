@@ -37,7 +37,9 @@ if (!PLAYLIST_ID || !TOKEN) {
 }
 
 async function collectUnplayable() {
-  let url = `${API}/playlists/${encodeURIComponent(PLAYLIST_ID)}/tracks?market=${encodeURIComponent(MARKET)}&limit=100&fields=items(track(uri,name,artists(name),is_playable,restrictions),is_local),next`;
+  // Why `/items` + `items(item(...))`: Spotify's Feb 2026 migration removed
+  // GET /playlists/{id}/tracks and renamed the entry field `track` -> `item`.
+  let url = `${API}/playlists/${encodeURIComponent(PLAYLIST_ID)}/items?market=${encodeURIComponent(MARKET)}&limit=100&fields=items(item(uri,name,artists(name),is_playable,restrictions),is_local),next`;
   const items = [];
 
   while (url) {
@@ -55,9 +57,9 @@ async function collectUnplayable() {
 async function deleteUris(uris) {
   const chunks = chunkUris(uris);
   for (const chunk of chunks) {
-    await spotifyFetch(TOKEN, `${API}/playlists/${encodeURIComponent(PLAYLIST_ID)}/tracks`, {
+    await spotifyFetch(TOKEN, `${API}/playlists/${encodeURIComponent(PLAYLIST_ID)}/items`, {
       method: "DELETE",
-      body: JSON.stringify({ tracks: chunk.map((uri) => ({ uri })) }),
+      body: JSON.stringify({ items: chunk.map((uri) => ({ uri })) }),
     });
   }
   return chunks.reduce((sum, chunk) => sum + chunk.length, 0);

@@ -23,6 +23,7 @@ const els = {
   advancedSummary: document.getElementById("advanced-summary"),
   autoEnrich: document.getElementById("auto-enrich"),
   genre: document.getElementById("genre"),
+  pastedTracks: document.getElementById("pasted-tracks"),
   enrichBtn: document.getElementById("enrich-btn"),
   metadataSummary: document.getElementById("metadata-summary"),
 };
@@ -219,8 +220,9 @@ async function autoFixBroken() {
 
 async function findMetadata() {
   const playlist = els.playlistSelect.value || els.playlist.value.trim();
-  if (!playlist) {
-    els.metadataSummary.textContent = "error: select or enter a playlist URL/ID";
+  const pasted = els.pastedTracks.value.trim();
+  if (!pasted && !playlist) {
+    els.metadataSummary.textContent = "error: select/enter a playlist URL/ID or paste artist - title lines";
     return;
   }
 
@@ -229,10 +231,11 @@ async function findMetadata() {
   try {
     const data = await api("/api/enrich", {
       method: "POST",
-      body: JSON.stringify({ playlist, ...configBody(), genre: els.genre.value }),
+      body: JSON.stringify({ playlist, ...configBody(), genre: els.genre.value, ...(pasted ? { tracks: pasted } : {}) }),
     });
     const lines = [
-      `playlist: ${data.playlistId} | enriched: ${data.enrichedCount}/${data.total} | sources: musicbrainz ${data.sources.musicbrainz}, itunes ${data.sources.itunes}, spotify-only ${data.sources.spotifyOnly}`,
+      `mode: ${data.mode} | playlist: ${data.playlistId || "pasted"} | enriched: ${data.enrichedCount}/${data.total} | sources: musicbrainz ${data.sources.musicbrainz}, itunes ${data.sources.itunes}, spotify-only ${data.sources.spotifyOnly}`,
+      ...(data.backupPath ? [`backup: ${data.backupPath}`] : []),
       `suggested (docs-only): ${data.suggested.name}`,
       data.suggested.description,
     ];

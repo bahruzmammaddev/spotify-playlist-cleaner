@@ -45,8 +45,11 @@ export function safeBackupPath(input, backupsDir = path.resolve(process.cwd(), "
 // null/hidden tracks, local files (opt-in), invalid/missing URIs,
 // is_playable === false, and restrictions.reason are all shown for audit.
 // Non-spotify:track: URIs are never sent to DELETE.
+// Why `item ?? track`:
+// Spotify's Feb 2026 Web API migration renamed playlist entry `track` to
+// `item`. Supporting both keeps the classifier safe with older cached fixtures.
 export function getReason(entry, includeLocal = false) {
-  const track = entry?.track;
+  const track = entry?.item ?? entry?.track;
   if (!track) return "null_track";
   if (entry.is_local || track.is_local) return includeLocal ? "local_file" : null;
   if (!isTrackUri(track.uri)) return "invalid_uri";
@@ -57,18 +60,49 @@ export function getReason(entry, includeLocal = false) {
 
 export function classifyEntry(entry, includeLocal = false) {
   const reason = getReason(entry, includeLocal);
-  const uri = entry?.track?.uri ?? null;
+  const track = entry?.item ?? entry?.track;
+  const uri = track?.uri ?? null;
   return {
     uri,
-    name: entry?.track?.name ?? "unknown",
-    artists: (entry?.track?.artists || []).map((a) => a.name).join(", "),
+    name: track?.name ?? "unknown",
+    artists: (track?.artists || []).map((a) => a.name).join(", "),
     reason,
     deletable: Boolean(reason && isTrackUri(uri)),
   };
 }
 
+// Why parse pasted tracks:
+// Personal-tier Spotify Web API requires an active Premium subscription on the
+// APP OWNER account. When a user cannot call Spotify yet, they can still paste
+// "Artist - Title" lines (or track links/URIs) from the Spotify client and get
+// 100% free, read-only MusicBrainz/iTunes enrichment + a local backup.
+export function parsePastedTracks(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 500)
+    .map((line) => {
+      const uri = line.match(/spotify:track:([A-Za-z0-9]+)/)?.[0]
+        || line.match(/open\.spotify\.com\/track\/([A-Za-z0-9]+)/)?.[0]
+        ?.replace("open.spotify.com/track/", "spotify:track:")
+        || null;
+      const clean = line.replace(/https?:\/\/open\.spotify\.com\/track\/[A-Za-z0-9]+/g, "").replace(/spotify:track:[A-Za-z0-9]+/g, "").replace(/^[\s\-–—|•\d.)]+/, "").trim();
+      const parts = clean.split(/\s+[-–—]\s+/);
+      const artists = parts.length > 1 ? parts[0] : "";
+      const name = parts.length > 1 ? parts.slice(1).join(" - ") : clean;
+      return {
+        uri,
+        name: name || "unknown",
+        artists,
+        reason: "pasted_entry",
+        deletable: false,
+      };
+    });
+}
+
 // Why dedupe + chunk by 100:
-// Spotify DELETE /v1/playlists/{id}/tracks accepts at most 100 URIs per call,
+// Spotify DELETE /v1/playlists/{id}/items accepts at most 100 URIs per call,
 // and duplicate URIs waste rate-limit budget.
 export function chunkUris(uris, size = DELETE_CHUNK_SIZE) {
   const clean = [...new Set((Array.isArray(uris) ? uris : []).filter(isTrackUri))];
@@ -77,6 +111,41 @@ export function chunkUris(uris, size = DELETE_CHUNK_SIZE) {
     chunks.push(clean.slice(i, i + size));
   }
   return chunks;
+}
+
+// Why this special-case 403:
+// Spotify's Personal tier enforces an active Premium subscription on the APP
+// OWNER account server-side. No free third-party API can edit a Spotify
+// playlist, so the honest fix is an actionable message (and legitimate free
+// routes: Premium-owned app + allowlist, or an eligible trial), not a bypass.
+export function formatSpotifyError(status, text) {
+  if (status === 403 && /active premium subscription required/i.test(text)) {
+    const err = new Error(
+      "Spotify Personal tier requires an active Premium subscription on the APP OWNER account " +
+      "(status changes can take a few hours to propagate). No free 3rd-party API can edit a Spotify " +
+      "playlist: MusicBrainz/iTunes are read-only metadata sources. Legitimate options: " +
+      "(1) activate Premium on the app owner account, " +
+      "(2) use a Client ID owned by someone with Premium and add your email in User Management, " +
+      "(3) try an eligible Spotify Premium free trial, " +
+      "(4) use the free pasted-track mode in 06 / catalog metadata (no Spotify API call). " +
+      "Docs: https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers",
+    );
+    err.status = 403;
+    err.code = "PREMIUM_REQUIRED";
+    return err;
+  }
+  if (status === 403 && /user management|not registered|allowlist/i.test(text)) {
+    const err = new Error(
+      "Spotify Personal app allowlist: add your account email in Developer Dashboard → User Management " +
+      "(app owner + up to 5 users). Docs: https://developer.spotify.com/personal/documentation/web-api/concepts/user-management",
+    );
+    err.status = 403;
+    err.code = "USER_NOT_ALLOWLISTED";
+    return err;
+  }
+  const err = new Error(`Spotify API ${status}: ${text}`);
+  err.status = status;
+  return err;
 }
 
 // Why retry 429 with Retry-After:
@@ -100,7 +169,7 @@ export async function spotifyFetch(token, url, options = {}, retries = 0, sleep 
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Spotify API ${res.status}: ${text}`);
+    throw formatSpotifyError(res.status, text);
   }
 
   if (res.status === 204) return null;
