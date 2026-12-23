@@ -3,6 +3,9 @@
 ## Project Overview
 Zero-dependency Node.js (ESM, >=22) CLI + local web UI to inspect and optionally remove unplayable, restricted, local, or broken tracks from a Spotify playlist. One codebase serves `npm run check|delete|ui`, `npx spotify-playlist-cleaner`, and `npx github:<user>/spotify-playlist-cleaner`.
 
+## Philosophy
+`spotify-playlist-cleaner` is built on a local-first principle. It leverages Spotify's modern `/v1/playlists/{id}/items` API, MusicBrainz, and iTunes metadata to perform audits, while maintaining strict adherence to Spotify's API constraints and safety guidelines, ensuring no unauthorized bypasses are introduced.
+
 ## Rules & Safety
 - Always run a dry-run (`npm run check`, `npx spotify-playlist-cleaner check`, or the UI "dry-run / scan tracks & backup") before destructive deletion.
 - **Never commit `.env`, client secrets, access/refresh tokens, or `backups/*.json`** (user exports). This rule applies to AI agents and humans alike; use explicit `git add` paths, never `git add -A`, and verify with `git status --short` and `npm pack --dry-run`.
