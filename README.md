@@ -120,6 +120,15 @@ cd /tmp/opencode && npx -y spotify-playlist-cleaner --help
 
 **Why these guardrails:** OAuth PKCE, playlist URL/ID parsing, dry-run backups, 100-URI chunking, HTTP 429 `Retry-After`, and owner-only Advanced Mode (`owner.id === me.id`) must be verified against a real Personal-tier Spotify app (your email in User Management) first; `.env`, client secrets, access/refresh tokens, and `backups/*.json` must never enter git history; `bin/cli.mjs` must stay executable for `npx github:<user>/spotify-playlist-cleaner`; `npm pack --dry-run` must show zero stray files before publish.
 
+## Known issues & roadmap
+
+Tracked as GitHub issues: https://github.com/bahruzmammaddev/spotify-playlist-cleaner/issues
+
+- **npm publish 2FA blocker (E403)** — `npm publish` currently requires a one-time OTP or a granular token with bypass 2FA; `#1` / `#2` / `#8` (Trusted Publishing via OIDC).
+- **CLI parity** for `auto-fix` and read-only `enrich` (`#3`), **auto token refresh on 401** (`#4`).
+- **Backup rotation + restore/undo** (`#5`), **multi-market AZ preview** (`#6`), **persistent metadata cache** (`#9`).
+- **CI test/pack/executable-bit checks** (`#7`), **optional watch mode** (`#10`), **naming lint & API quota docs** (`#11`, `#12`).
+
 ## Safety notes
 
 - Always run a dry-run (`check`, `scan tracks & backup`, or `account dry-run`) before any delete.
