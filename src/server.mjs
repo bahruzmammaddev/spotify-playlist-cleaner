@@ -91,9 +91,49 @@ async function readBody(req) {
   return raw ? JSON.parse(raw) : {};
 }
 
+// Why automatic token refresh:
+// PKCE access tokens expire in ~1 hour. Renewing once on 401 (or shortly before
+// expiry) using the in-memory refresh token keeps long / automatic sessions
+// running without asking other users to re-login or storing tokens anywhere.
+async function refreshAccessToken() {
+  if (!authState.refreshToken || !CLIENT_ID) return null;
+  const res = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: authState.refreshToken,
+      client_id: CLIENT_ID,
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) return null;
+  authState.token = data.access_token;
+  authState.refreshToken = data.refresh_token || authState.refreshToken;
+  authState.expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
+  authState.user = null;
+  return authState.token;
+}
+
+async function spotifyRequest(token, url, options = {}) {
+  if (token === authState.token && authState.refreshToken && authState.expiresAt && Date.now() > authState.expiresAt - 60_000) {
+    await refreshAccessToken();
+  }
+  const activeToken = token === authState.token ? authState.token : token;
+  try {
+    return await spotifyFetch(activeToken, url, options);
+  } catch (err) {
+    if (err?.status === 401 && token === authState.token && authState.refreshToken) {
+      const renewed = await refreshAccessToken();
+      if (renewed) return spotifyFetch(renewed, url, options);
+    }
+    throw err;
+  }
+}
+
 async function getMe(token) {
   if (!authState.user || authState.token !== token) {
-    authState.user = await spotifyFetch(token, `${API}/me`);
+    authState.user = await spotifyRequest(token, `${API}/me`);
   }
   return authState.user;
 }
@@ -103,7 +143,7 @@ async function getPlaylists(token) {
   // Why `items(total)`: Feb 2026 renamed playlist `tracks` -> `items`.
   let url = `${API}/me/playlists?limit=50&fields=items(id,name,owner(id),items(total)),next`;
   while (url) {
-    const data = await spotifyFetch(token, url);
+    const data = await spotifyRequest(token, url);
     for (const p of data.items || []) {
       playlists.push({
         id: p.id,
@@ -124,7 +164,7 @@ async function collectTracks(token, playlistId, market, includeLocal) {
   let url = `${API}/playlists/${encodeURIComponent(playlistId)}/items?market=${encodeURIComponent(market)}&limit=100&fields=items(item(uri,name,artists(name),is_playable,restrictions),is_local),next`;
   const items = [];
   while (url) {
-    const data = await spotifyFetch(token, url);
+    const data = await spotifyRequest(token, url);
     for (const entry of data.items || []) {
       items.push(classifyEntry(entry, includeLocal));
     }
@@ -180,7 +220,7 @@ async function deleteUris(token, playlistId, uris) {
   for (const chunk of chunks) {
     // Why `/items` + `{ items }`: Feb 2026 replaced DELETE /playlists/{id}/tracks
     // (body `tracks`) with DELETE /playlists/{id}/items (body `items`).
-    await spotifyFetch(token, `${API}/playlists/${encodeURIComponent(playlistId)}/items`, {
+    await spotifyRequest(token, `${API}/playlists/${encodeURIComponent(playlistId)}/items`, {
       method: "DELETE",
       body: JSON.stringify({ items: chunk.map((uri) => ({ uri })) }),
     });
@@ -220,7 +260,7 @@ export function startServer() {
       if (req.method === "GET" && reqUrl.pathname === "/api/config") {
         if (authState.token && !authState.user) {
           try {
-            authState.user = await spotifyFetch(authState.token, `${API}/me`);
+            authState.user = await spotifyRequest(authState.token, `${API}/me`);
           } catch {
             // Manual token may lack /me scope; authenticated still reflects the token.
           }
@@ -230,6 +270,11 @@ export function startServer() {
           redirectUri: REDIRECT_URI,
           authenticated: Boolean(authState.token),
           canRefresh: Boolean(authState.refreshToken),
+          freeCatalogMode: true,
+          sharing:
+            "Personal tier: app owner needs active Premium and up to 5 users in User Management. " +
+            "For wider/public use, apply for Spotify Business tier. " +
+            "Free pasted-track metadata mode works without Spotify login.",
           user: authState.user ? { id: authState.user.id, display_name: authState.user.display_name } : null,
           env: {
             SPOTIFY_PLAYLIST_ID: process.env.SPOTIFY_PLAYLIST_ID || "",
@@ -296,7 +341,7 @@ export function startServer() {
         authState.expiresAt = Date.now() + (tokenData.expires_in || 3600) * 1000;
         authState.verifier = null;
         authState.state = null;
-        authState.user = await spotifyFetch(authState.token, `${API}/me`);
+        authState.user = await spotifyRequest(authState.token, `${API}/me`);
 
         res.writeHead(302, { Location: "/?auth=ok" });
         res.end();
@@ -310,23 +355,8 @@ export function startServer() {
         if (!authState.refreshToken) {
           return sendJson(res, 400, { error: "No refresh token in memory; log in with Spotify first" });
         }
-        const tokenRes = await fetch("https://accounts.spotify.com/api/token", {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            grant_type: "refresh_token",
-            refresh_token: authState.refreshToken,
-            client_id: CLIENT_ID,
-          }),
-        });
-        const tokenData = await tokenRes.json();
-        if (!tokenRes.ok) {
-          return sendJson(res, 400, { error: tokenData.error_description || tokenData.error || "Refresh failed" });
-        }
-        authState.token = tokenData.access_token;
-        authState.refreshToken = tokenData.refresh_token || authState.refreshToken;
-        authState.expiresAt = Date.now() + (tokenData.expires_in || 3600) * 1000;
-        authState.user = null;
+        const renewed = await refreshAccessToken();
+        if (!renewed) return sendJson(res, 400, { error: "Refresh failed; log in with Spotify again" });
         return sendJson(res, 200, { ok: true, expiresAt: authState.expiresAt });
       }
 

@@ -17,6 +17,7 @@ Zero-dependency Node.js (ESM, >=22) CLI + local web UI to inspect and optionally
 - Never introduce paid/premium API dependencies: free AZ/broken-track healing uses Spotify `market` + `/api/auto-fix` (backup → chunked delete → rescan); MusicBrainz + iTunes Search (`/api/enrich`) are free, read-only enrichment only and cannot edit playlists.
 - Spotify Personal tier requires active Premium on the **app owner** account (403 `Active premium subscription required`); no legal 3rd-party bypass exists. Surface actionable guidance via `formatSpotifyError`, and keep the free pasted-track `/api/enrich` mode token-free.
 - Use Spotify's Feb 2026 `/v1/playlists/{id}/items` routes (`items(item(...))`, DELETE body `{ items }`), not the removed `/tracks` routes.
+- Personal tier allows app owner + up to 5 allowlisted users (owner needs Premium); wider use requires Business tier. Auto-refresh in-memory tokens on 401; on 403 auto-fallback in the UI to the free pasted-track metadata mode.
 
 ## Commands
 - Tests: `npm test` (`node --test`; covers lib.mjs, free enrichment mocks, auto-fix guards + UI/CLI smoke)

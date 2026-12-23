@@ -30,6 +30,16 @@ Audit and remove unplayable, restricted, local, or broken tracks from a Spotify 
 
 `.env` is loaded from `process.cwd()`; `--env-file=.env` and `process.env` also work. Backups are always written under `process.cwd()/backups/` and are gitignored.
 
+### Letting other people use it (access tiers & automatic fallback)
+
+- **Personal tier** (default): the app owner must have active Premium, and Spotify allows only the owner + **up to 5 emails** in Developer Dashboard → **User Management**. Each person logs in with their own Spotify account via PKCE; tokens stay in server memory only.
+- **Wider / public distribution**: apply for **Spotify Business tier** (business verification + integration review) — Personal apps return 403 for users outside User Management.
+- **Automatic session renewal**: expired access tokens refresh silently in server memory on 401, so long or unattended runs do not interrupt users or touch `localStorage`/disk.
+- **Automatic 403 fallback**: when Spotify access is blocked, the UI explains the exact tier/allowlist fix and switches to the **free pasted-track catalog mode** (MusicBrainz + iTunes, no Spotify login), running it automatically if lines are already pasted.
+- **UI auto-update**: playlist dropdown and counts refresh automatically after deletes, auto-fix, and account auto-clean.
+
+No Spotify client secret is ever required (PKCE); `.env` stays local and gitignored.
+
 ## Run via npx
 
 ```bash

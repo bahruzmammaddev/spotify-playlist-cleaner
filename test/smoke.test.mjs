@@ -48,6 +48,9 @@ test("UI serves bundled static assets and /api/config without binding on import"
     assert.equal(cfg.hasClientId, true);
     assert.equal(cfg.authenticated, false);
     assert.equal(cfg.redirectUri, `http://127.0.0.1:${port}/callback`);
+    assert.equal(cfg.freeCatalogMode, true);
+    assert.match(cfg.sharing, /User Management/i);
+    assert.match(cfg.sharing, /Business tier/i);
 
     const html = await fetch(`${base}/`);
     assert.equal(html.status, 200);

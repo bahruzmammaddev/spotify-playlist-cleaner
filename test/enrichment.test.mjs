@@ -118,6 +118,9 @@ test("Feb 2026 /items entry shape and actionable Premium 403", () => {
   assert.equal(err.code, "PREMIUM_REQUIRED");
   assert.match(err.message, /app owner account/i);
   assert.match(err.message, /pasted-track mode/i);
+  const allow = formatSpotifyError(403, "User not registered in the Developer Dashboard");
+  assert.equal(allow.code, "USER_NOT_ALLOWLISTED");
+  assert.match(allow.message, /User Management/i);
 });
 
 test("parsePastedTracks: free no-token catalog input", () => {

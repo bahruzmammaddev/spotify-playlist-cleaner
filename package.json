@@ -1,6 +1,6 @@
 {
   "name": "spotify-playlist-cleaner",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": false,
   "type": "module",
   "description": "Audit and remove unplayable tracks from a Spotify playlist with a CLI, web UI, OAuth login, backup, and dry-run support.",

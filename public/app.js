@@ -1,6 +1,8 @@
 const els = {
   authStatus: document.getElementById("auth-status"),
   authNote: document.getElementById("auth-note"),
+  sharingNote: document.getElementById("sharing-note"),
+  guidance: document.getElementById("guidance"),
   loginLink: document.getElementById("login-link"),
   refreshBtn: document.getElementById("refresh-btn"),
   logoutBtn: document.getElementById("logout-btn"),
@@ -43,8 +45,47 @@ async function api(path, options = {}) {
     headers: { "Content-Type": "application/json", ...(options.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `request failed (${res.status})`);
+    err.status = res.status;
+    err.code = data.code || null;
+    throw err;
+  }
   return data;
+}
+
+// Why automatic free-mode fallback:
+// Spotify Personal apps require Premium on the app owner and an allowlist.
+// Instead of dead-ending on a 403, surface exact steps and jump to the free
+// pasted-track catalog mode — and run it automatically if lines are already there.
+let autoFallbackRunning = false;
+async function handleAccessError(err) {
+  const tierIssue = err?.status === 403 || err?.code === "PREMIUM_REQUIRED"
+    || err?.code === "USER_NOT_ALLOWLISTED" || /active premium subscription|user management/i.test(err?.message || "");
+  if (!tierIssue) return false;
+
+  els.guidance.style.display = "block";
+  els.guidance.textContent =
+    "spotify access blocked (403)\n" +
+    "• personal tier: app owner needs active Premium (allow a few hours after activating)\n" +
+    "• add each user's email in Developer Dashboard → User Management (owner + 5 users)\n" +
+    "• for many/public users: apply for Spotify Business tier\n" +
+    "• no legal 3rd-party write bypass exists\n" +
+    "→ free fallback: paste 'artist - title' lines in section 06 (no spotify login)";
+
+  const pasted = els.pastedTracks.value.trim();
+  if (pasted && !autoFallbackRunning) {
+    autoFallbackRunning = true;
+    try {
+      await findMetadata();
+    } finally {
+      autoFallbackRunning = false;
+    }
+  } else {
+    els.pastedTracks.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    els.pastedTracks.focus?.();
+  }
+  return true;
 }
 
 function escapeHtml(str) {
@@ -86,6 +127,8 @@ async function loadConfig() {
   if (!data.hasClientId) parts.push("SPOTIFY_CLIENT_ID missing in .env — set OAuth creds or paste SPOTIFY_TOKEN.");
   if (data.env.SPOTIFY_TOKEN) parts.push("TOKEN in .env is active (masked).");
   els.authNote.textContent = parts.join(" | ");
+  els.sharingNote.textContent = data.sharing || "personal tier: owner Premium + User Management; free pasted-track mode available.";
+  if (data.freeCatalogMode) els.guidance.style.display = "none";
 }
 
 async function loadPlaylists() {
@@ -100,6 +143,7 @@ async function loadPlaylists() {
     }
   } catch (err) {
     els.authNote.textContent = `playlist list unavailable: ${err.message}`;
+    await handleAccessError(err);
   }
 }
 
@@ -158,6 +202,7 @@ async function scanTracks() {
     renderRows(data.items);
   } catch (err) {
     els.summary.textContent = `error: ${err.message}`;
+    await handleAccessError(err);
   } finally {
     setBusy(false);
   }
@@ -185,8 +230,10 @@ async function deleteSelected() {
     });
     els.summary.textContent =
       `removed: ${data.removedCount} | backup: ${data.backupPath}; rescan to refresh the table.`;
+    await loadPlaylists();
   } catch (err) {
     els.summary.textContent = `error: ${err.message}`;
+    await handleAccessError(err);
   } finally {
     setBusy(false);
   }
@@ -211,8 +258,10 @@ async function autoFixBroken() {
     els.summary.textContent =
       `market: ${data.market} | found: ${data.found} | removed: ${data.removed} | remaining flagged: ${data.remainingFlagged} | backup: ${data.backupPath}`;
     renderRows(data.remainingItems || []);
+    await loadPlaylists();
   } catch (err) {
     els.summary.textContent = `error: ${err.message}`;
+    await handleAccessError(err);
   } finally {
     setBusy(false);
   }
@@ -242,6 +291,7 @@ async function findMetadata() {
     els.metadataSummary.textContent = lines.join("\n");
   } catch (err) {
     els.metadataSummary.textContent = `error: ${err.message}`;
+    await handleAccessError(err);
   } finally {
     setBusy(false);
   }
@@ -264,8 +314,10 @@ async function advancedClean(shouldDelete) {
       ...(data.playlists || []).map((p) => `  ${p.name} (${p.id}): flagged ${p.flaggedCount}, removed ${p.removedCount}, backup ${p.backupPath}`),
     ];
     els.advancedSummary.textContent = lines.join("\n") || "no owned playlists";
+    if (shouldDelete) await loadPlaylists();
   } catch (err) {
     els.advancedSummary.textContent = `error: ${err.message}`;
+    await handleAccessError(err);
   } finally {
     setBusy(false);
   }
