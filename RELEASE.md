@@ -135,7 +135,28 @@ npm publish --access public
 
 **Why `--access public`:** scoped packages default to restricted; explicit public avoids an accidental 402/private publish.
 
-### 3.3 Post-publish verification from an outside directory
+### 3.3 If npm stages the first release (`0.0.0-stage` + E409)
+
+In 2026 npm introduced **staged publishing** for 2FA-protected new packages. The first `npm publish` may create a public placeholder `0.0.0-stage` (which becomes `dist-tags.latest`) and hold the real version in staging. Symptoms:
+
+- `npm view spotify-playlist-cleaner version` → `0.0.0-stage`
+- `npm publish --access public` → `E409 Cannot publish over previously staged version "1.3.0"`
+- `npx spotify-playlist-cleaner --help` → `could not determine executable to run`
+
+**Why:** the placeholder has no `bin`, so `npx` cannot install the tool until the real version is approved.
+
+**Fix (one time, with 2FA):**
+
+```bash
+npm stage list spotify-playlist-cleaner        # find the stage-id, if CLI lists it
+npm stage approve <stage-id> --otp=<6-digit>   # or approve on npmjs.com → Staged Packages tab
+npm view spotify-playlist-cleaner version      # → 1.3.0
+npm dist-tag add spotify-playlist-cleaner@1.3.0 latest   # only if latest still points to 0.0.0-stage
+```
+
+**Why not just republish:** staging reserves the version number; `409` means the version is already queued, not that the command failed. Republishing the same version keeps hitting `409`.
+
+### 3.4 Post-publish verification from an outside directory
 
 ```bash
 cd /tmp/opencode
