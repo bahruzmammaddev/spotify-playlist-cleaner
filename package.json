@@ -1,0 +1,29 @@
+{
+  "name": "spotify-playlist-cleaner",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "description": "Audit and remove unplayable tracks from a Spotify playlist with a CLI, web UI, OAuth login, backup, and dry-run support.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "spotify-playlist-cleaner": "./bin/cli.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "public/",
+    "README.md",
+    "AGENTS.md",
+    ".env.example"
+  ],
+  "scripts": {
+    "check": "node --env-file=.env src/clean-playlist.mjs",
+    "delete": "node --env-file=.env src/clean-playlist.mjs --delete",
+    "ui": "node --env-file=.env src/server.mjs",
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  }
+}

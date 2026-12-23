@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>spotify-playlist-cleaner — docs</title>
+  <style>
+    /* Why color-scheme: light dark + currentColor only:
+       the flat, monochrome UI automatically follows the OS light/dark setting
+       with no theme switcher, gradients, shadows, or external CSS. */
+    :root { color-scheme: light dark; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      max-width: 960px;
+      margin: 40px auto;
+      padding: 0 16px;
+      line-height: 1.5;
+      font-size: 14px;
+    }
+    h1 { font-size: 20px; margin: 0 0 4px; font-weight: 600; }
+    h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; text-transform: lowercase; }
+    .muted { font-size: 12px; opacity: 0.8; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    section { border: 1px solid currentColor; padding: 16px; margin: 16px 0; }
+    label { display: block; font-size: 12px; margin-top: 12px; }
+    input[type="text"], input[type="password"], select {
+      width: 100%;
+      padding: 8px 10px;
+      font: inherit;
+      margin-top: 4px;
+      background: transparent;
+      color: inherit;
+      border: 1px solid currentColor;
+      border-radius: 0;
+    }
+    button {
+      padding: 7px 12px;
+      font: inherit;
+      cursor: pointer;
+      margin-top: 12px;
+      background: transparent;
+      color: inherit;
+      border: 1px solid currentColor;
+      border-radius: 0;
+    }
+    button:hover:not(:disabled) { text-decoration: underline; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    a { color: inherit; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+    th, td { border-bottom: 1px solid currentColor; text-align: left; padding: 6px 8px; vertical-align: top; }
+    th { font-weight: 600; }
+    pre { white-space: pre-wrap; font-size: 12px; margin: 0 0 12px; }
+    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .toolbar button { margin-top: 0; }
+    .bad { font-weight: 600; }
+    .ok { opacity: 0.55; }
+  </style>
+</head>
+<body>
+  <h1>spotify-playlist-cleaner</h1>
+  <p class="muted">audit unplayable / restricted / local / missing-uri tracks · dry-run first · backup before delete · tokens stay in server memory</p>
+
+  <section id="auth-box">
+    <h2>01 / auth</h2>
+    <div class="row">
+      <strong id="auth-status">checking auth...</strong>
+      <a id="login-link" href="/auth/login">login with spotify (pkce)</a>
+      <button id="refresh-btn" type="button" style="display:none">refresh token</button>
+      <button id="logout-btn" type="button" style="display:none">logout</button>
+    </div>
+    <p class="muted" id="auth-note"></p>
+  </section>
+
+  <section id="playlist-box">
+    <h2>02 / playlist</h2>
+    <label for="playlist-select">your playlists</label>
+    <select id="playlist-select"><option value="">— select —</option></select>
+
+    <label for="playlist">playlist url or id (SPOTIFY_PLAYLIST_ID)</label>
+    <input id="playlist" type="text" placeholder="https://open.spotify.com/playlist/... or your_playlist_id_here" />
+
+    <div class="toolbar">
+      <button id="load-tracks-btn" type="button">scan tracks &amp; backup</button>
+    </div>
+  </section>
+
+  <section id="config-box">
+    <h2>03 / env overrides</h2>
+    <label for="SPOTIFY_TOKEN">SPOTIFY_TOKEN (optional; OAuth session used if empty)</label>
+    <input id="SPOTIFY_TOKEN" type="password" placeholder="your_user_oauth_token_here" autocomplete="off" />
+
+    <label for="SPOTIFY_MARKET">SPOTIFY_MARKET</label>
+    <input id="SPOTIFY_MARKET" type="text" value="AZ" />
+
+    <label for="BACKUP_PATH">BACKUP_PATH (filename under local backups/)</label>
+    <input id="BACKUP_PATH" type="text" value="backups/unplayable-backup.json" />
+
+    <div class="row" style="margin-top:12px">
+      <label class="row" style="margin:0"><input id="include-local" type="checkbox" /> include local files</label>
+    </div>
+  </section>
+
+  <section id="tracks-box">
+    <h2>04 / tracks</h2>
+    <pre id="summary">idle</pre>
+    <div class="toolbar">
+      <button id="select-all-btn" type="button">select all</button>
+      <button id="select-bad-btn" type="button">select all bad</button>
+      <button id="clear-btn" type="button">clear selection</button>
+      <button id="delete-selected-btn" type="button">delete selected</button>
+    </div>
+    <table id="results">
+      <thead>
+        <tr><th>sel</th><th>artist</th><th>title</th><th>reason</th><th>uri</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section id="advanced-box">
+    <h2>05 / advanced mode (owner-only)</h2>
+    <p class="muted">Whole-account audit/clean of playlists where owner.id === me.id. Followed/collaborative playlists owned by others are skipped server-side. Run dry-run first.</p>
+    <div class="toolbar">
+      <button id="advanced-dry-btn" type="button">account dry-run</button>
+      <button id="advanced-clean-btn" type="button">account auto-clean</button>
+    </div>
+    <pre id="advanced-summary" style="margin-top:12px">idle</pre>
+  </section>
+
+  <script src="/app.js"></script>
+</body>
+</html>

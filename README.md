@@ -1,0 +1,123 @@
+# spotify-playlist-cleaner
+
+Audit and remove unplayable, restricted, local, or broken tracks from a Spotify playlist. Zero external runtime dependencies, Node.js >= 22, one codebase serving as a CLI, a local web UI, and an `npx` executable.
+
+## Why / design decisions
+
+- **Why a single-point architecture** — one codebase powers `npm run check|delete|ui` and `npx` subcommands (`check`, `delete`, `ui` as default, `--help`). `bin/cli.mjs` routes every entry point to the same `src/` modules, so local development and the published package can never drift into separate implementations.
+- **Why `npx` packaging (`bin/cli.mjs`)** — a single executable with `"bin"` + `"files"` in `package.json` lets users run `npx spotify-playlist-cleaner`, `npx github:<user>/spotify-playlist-cleaner`, or the published npm package without cloning or installing anything. Subcommands behave identically to `npm run`.
+- **Why mixed path resolution (`import.meta.url` vs `process.cwd()`)** — `npx` can execute from an empty folder or the npm cache, so package assets (`src/`, `public/`) MUST resolve from `import.meta.url` (package root). User-facing outputs (`backups/`) and `.env` lookup MUST respect the caller's working directory (`process.cwd()`), so backups land next to the user's project and `.env`, not inside the npm cache.
+- **Why Node >= 22 + zero dependencies** — native `process.loadEnvFile(".env")`, `fetch`, and `node:http` remove dotenv/axios/express from the dependency graph. `--env-file=.env` scripts remain compatible, and `loadEnvFile` does not overwrite variables already set in `process.env`. No supply-chain bloat, deterministic AI edits.
+- **Why dry-run + backup + chunked delete** — tracks can grey out temporarily due to licensing shifts, so every run defaults to dry-run and writes a path-sanitized JSON backup under `process.cwd()/backups/` before any `DELETE /v1/playlists/{id}/tracks`. Deletions are chunked into 100-URI batches to respect Spotify's API limit; HTTP 429 is retried using `Retry-After`.
+- **Why memory-only OAuth PKCE** — `/auth/login`, `/callback`, `/api/refresh`, and `/api/logout` keep access and refresh tokens in server memory only, never in browser `localStorage` or on disk. A manual `SPOTIFY_TOKEN` override is accepted per request for CLI-style workflows without persisting it.
+- **Why owner-only Advanced Mode** — whole-account auto-clean checks `owner.id === me.id` server-side, so followed or collaborative playlists owned by others are never modified.
+- **Why flag these specific cases** — `null`/hidden tracks, local files (`includeLocal`), `is_playable === false`, `restrictions.reason`, and missing `spotify:track:` URIs are reported for audit; non-URI items are excluded from deletion to avoid invalid API calls.
+- **Why flat monochrome UI** — documentation-style layout with `color-scheme: light dark` and `currentColor` automatically follows `prefers-color-scheme` with no theme switcher, gradients, or external CSS.
+- **Why playlist naming & SEO standard is docs-only** — lowercase-only `for [genre].` names and ~270–300 character descriptions give curation consistency across hip-hop, boom bap, trap, drill, and regional underground playlists. Runtime code only audits and cleans; it never renames playlists or edits descriptions.
+
+## Setup
+
+1. Node.js >= 22 is required.
+2. Copy `.env.example` to `.env` in your working directory:
+   ```bash
+   cp .env.example .env
+   ```
+3. For OAuth login: create a Spotify app in the Developer Dashboard, add `http://127.0.0.1:8787/callback` as a Redirect URI, and set `SPOTIFY_CLIENT_ID` in `.env`. Alternatively, set a manual `SPOTIFY_TOKEN` (with playlist read/modify scopes).
+4. Optionally set `SPOTIFY_PLAYLIST_ID`, `SPOTIFY_MARKET` (default `AZ`), and `BACKUP_PATH` (default `backups/unplayable-backup.json`).
+
+`.env` is loaded from `process.cwd()`; `--env-file=.env` and `process.env` also work. Backups are always written under `process.cwd()/backups/` and are gitignored.
+
+## Run via npx
+
+```bash
+# Web UI (default command):
+npx spotify-playlist-cleaner
+npx spotify-playlist-cleaner ui
+npx github:<user>/spotify-playlist-cleaner ui
+
+# CLI dry-run & backup (no deletion):
+npx spotify-playlist-cleaner check
+npx github:<user>/spotify-playlist-cleaner check
+
+# CLI delete flagged tracks (backup always written first):
+npx spotify-playlist-cleaner delete
+npx github:<user>/spotify-playlist-cleaner delete --include-local
+
+# Help:
+npx spotify-playlist-cleaner --help
+```
+
+## Local repo scripts / npm publish
+
+```bash
+npm run check     # node --env-file=.env src/clean-playlist.mjs
+npm run delete    # node --env-file=.env src/clean-playlist.mjs --delete
+npm run ui        # node --env-file=.env src/server.mjs
+node bin/cli.mjs --help
+
+# Verify packed file set before publishing:
+npm pack --dry-run
+# Publish (public package):
+npm publish --access public
+```
+
+`package.json` `"files"` includes only `bin/`, `src/`, `public/`, `README.md`, `AGENTS.md`, `.env.example` (plus `package.json` automatically). `.env` and `backups/` are never packed.
+
+## Web UI
+
+`npm run ui` (or `npx spotify-playlist-cleaner ui`) serves `http://127.0.0.1:8787`:
+
+1. **Auth** — PKCE `login with spotify`, `refresh token`, `logout`, or an optional `SPOTIFY_TOKEN` override.
+2. **Playlist** — dropdown of your playlists plus URL/ID input; `scan tracks & backup` calls `/api/tracks`.
+3. **Env overrides** — `SPOTIFY_TOKEN`, `SPOTIFY_MARKET`, `BACKUP_PATH`, and `include local files`.
+4. **Tracks** — checkbox table with `select all`, `select all bad`, `clear selection`, and `delete selected` (`/api/remove`).
+5. **Advanced mode** — `account dry-run` and `account auto-clean` (`/api/advanced-clean`) restricted to playlists where `owner.id === me.id`.
+
+API endpoints: `/api/config`, `/auth/login`, `/callback`, `/api/refresh`, `/api/logout`, `/api/playlists`, `/api/tracks`, `/api/remove`, `/api/advanced-clean`.
+
+## Playlist naming & SEO standard (documentation / reference only)
+
+Curation convention for playlist titles and descriptions. **Titles are lowercase-only** and follow `for [genre].` (e.g. `for hiphop.`, `for rap.`, `for me.`). Descriptions target ~270–300 characters, lowercase, and cover mood, sourcing, and cleanup policy. These strings are never used by the runtime.
+
+Reference descriptions (all lowercase, 276–295 chars):
+
+- `for hiphop.` — for hiphop. a lowercase-only crate of golden-era cuts, dusty samples, boom bap drums, and lyrical records for late-night listening, deep digs, and uninterrupted sessions. curated for naming consistency and regularly cleaned for broken links, hidden tracks, and regional licensing grey-outs.
+- `for boom bap.` — for boom bap. hard drums, chopped horns, crate-dug loops, and raw mcs in a lowercase-only playlist built for head-nodding routines, winter walks, and studio warm-ups. kept tidy by auditing unplayable and restricted items so the sequence stays unbroken across markets and devices.
+- `for trap.` — for trap. 808 pressure, sliding hi-hats, dark melodies, and regional street narratives gathered in a lowercase-only rotation for late drives and focused work. descriptions stay documentation-only while the cleaner flags unavailable, restricted, local, and missing-uri tracks before any deletion.
+- `for drill.` — for drill. cold piano lines, rolling percussion, and unfiltered street reportage from uk, chicago, and beyond in a lowercase-only sequence made for night transit and deep focus. backups are written before every cleanup so temporary licensing dips never cause permanent losses.
+- `for underground.` — for underground. regional underground cuts, mixtape gems, local scenes, and deep catalog sides in a lowercase-only archive for patient listeners and crate diggers. names and ~270-300 char descriptions guide curation only; runtime code solely audits and safely removes unplayable tracks.
+
+## Testing, GitHub push & npm release
+
+Full step-by-step runbook with the "why" behind every guardrail: **[RELEASE.md](RELEASE.md)**.
+
+```bash
+# 1. Automated tests (zero deps, node --test) + package allow-list check
+npm test
+npm pack --dry-run
+
+# 2. Clean GitHub push (verify no secrets/backups, keep bin executable)
+chmod +x bin/cli.mjs
+git check-ignore -v .env backups/unplayable-backup.json
+git status --short
+git add .env.example .gitignore AGENTS.md RELEASE.md README.md package.json bin/ src/ public/ test/
+git commit -m "feat: single-point CLI + PKCE web UI"
+git push -u origin main
+git tag -a v1.0.0 -m "v1.0.0" && git push origin v1.0.0
+
+# 3. npm publish + outside-directory npx verification
+node -v   # >= 22
+npm view spotify-playlist-cleaner version 2>/dev/null || echo "name available"
+npm login
+npm publish --access public
+cd /tmp/opencode && npx -y spotify-playlist-cleaner --help
+```
+
+**Why these guardrails:** OAuth PKCE, playlist URL/ID parsing, dry-run backups, 100-URI chunking, HTTP 429 `Retry-After`, and owner-only Advanced Mode (`owner.id === me.id`) must be verified against a real Personal-tier Spotify app (your email in User Management) first; `.env`, client secrets, access/refresh tokens, and `backups/*.json` must never enter git history; `bin/cli.mjs` must stay executable for `npx github:<user>/spotify-playlist-cleaner`; `npm pack --dry-run` must show zero stray files before publish.
+
+## Safety notes
+
+- Always run a dry-run (`check`, `scan tracks & backup`, or `account dry-run`) before any delete.
+- Never commit `.env`, client secrets, access/refresh tokens, or `backups/`. Check `git status` and `npm pack --dry-run` before publishing.
+- Backups are written before every `DELETE` call and constrained under `process.cwd()/backups/`.
+- AI agents: read `AGENTS.md` before editing; never stage `.env` or backups.
