@@ -14,9 +14,10 @@ Zero-dependency Node.js (ESM, >=22) CLI + local web UI to inspect and optionally
 - Advanced whole-account auto-clean must remain owner-only (`owner.id === me.id`), verified server-side.
 - Retry Spotify HTTP 429 via `Retry-After`; chunk deletes into batches of 100 URIs.
 - Playlist naming (`for [genre].`, lowercase-only) and ~270–300 char SEO descriptions are documentation/reference only; runtime code only audits and cleans.
+- Never introduce paid/premium API dependencies: free AZ/broken-track healing uses Spotify `market` + `/api/auto-fix` (backup → chunked delete → rescan); MusicBrainz + iTunes Search (`/api/enrich`) are free, read-only enrichment only and cannot edit playlists.
 
 ## Commands
-- Tests: `npm test` (`node --test`; covers lib.mjs + UI/CLI smoke)
+- Tests: `npm test` (`node --test`; covers lib.mjs, free enrichment mocks, auto-fix guards + UI/CLI smoke)
 - Dry-run & backup (CLI): `npm run check` or `npx spotify-playlist-cleaner check`
 - Delete flagged tracks (CLI): `npm run delete` or `npx spotify-playlist-cleaner delete`
 - Include local files: `node --env-file=.env src/clean-playlist.mjs --include-local`

@@ -109,6 +109,7 @@
       <button id="select-bad-btn" type="button">select all bad</button>
       <button id="clear-btn" type="button">clear selection</button>
       <button id="delete-selected-btn" type="button">delete selected</button>
+      <button id="auto-fix-btn" type="button">auto-fix broken (market)</button>
     </div>
     <table id="results">
       <thead>
@@ -126,6 +127,19 @@
       <button id="advanced-clean-btn" type="button">account auto-clean</button>
     </div>
     <pre id="advanced-summary" style="margin-top:12px">idle</pre>
+  </section>
+
+  <section id="metadata-box">
+    <h2>06 / catalog metadata (free, read-only)</h2>
+    <p class="muted">musicbrainz + itunes search are free and enrich track/artist metadata only — they cannot edit playlists. no paid/premium api used. suggested name/description is docs-only.</p>
+    <div class="row" style="margin-top:12px">
+      <label class="row" style="margin:0"><input id="auto-enrich" type="checkbox" /> auto-enrich on scan</label>
+      <label class="row" style="margin:0">genre <input id="genre" type="text" value="hiphop" style="width:140px;margin:0" /></label>
+    </div>
+    <div class="toolbar">
+      <button id="enrich-btn" type="button">find metadata</button>
+    </div>
+    <pre id="metadata-summary" style="margin-top:12px">idle</pre>
   </section>
 
   <script src="/app.js"></script>

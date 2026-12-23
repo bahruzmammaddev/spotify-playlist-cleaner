@@ -6,12 +6,19 @@ import { fileURLToPath } from "node:url";
 import {
   API,
   DEFAULT_BACKUP_PATH,
+  DEFAULT_MUSICBRAINZ_USER_AGENT,
   chunkUris,
   classifyEntry,
+  createCache,
   extractPlaylistId,
+  fetchItunes,
+  fetchMusicBrainz,
   isTrackUri,
+  mergeEnrichment,
+  normalizeMetadataQuery,
   safeBackupPath,
   spotifyFetch,
+  suggestPlaylistMetadata,
 } from "./lib.mjs";
 
 // Why load .env here too:
@@ -32,6 +39,13 @@ if (typeof process.loadEnvFile === "function") {
 //   next to the caller's .env, not inside the npm cache.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC_DIR = path.join(ROOT, "public");
+
+// Why enrichment stays opt-in and free:
+// MusicBrainz + iTunes are read-only, require no paid/premium tier, and never
+// edit a playlist. Auto mode only adds a suggestion to the scan response.
+const MB_USER_AGENT = process.env.MUSICBRAINZ_USER_AGENT || DEFAULT_MUSICBRAINZ_USER_AGENT;
+const AUTO_ENRICH = process.env.ENABLE_AUTO_ENRICH === "true";
+const enrichCache = createCache();
 
 // Why in-memory auth state:
 // Access and refresh tokens never touch browser localStorage or disk. A local
@@ -112,6 +126,48 @@ async function collectTracks(token, playlistId, market, includeLocal) {
     url = data.next;
   }
   return items;
+}
+
+// Why cap and cache enrichment:
+// free APIs have rate limits (MusicBrainz 1 req/s). A capped, cached, sequential
+// pass enriches metadata without slowing the scan or tripping 429s. Failures
+// fall back to Spotify-only data instead of breaking the audit.
+async function enrichCollected(items, { maxItems = 40, genre = "hiphop" } = {}) {
+  const sources = { musicbrainz: 0, itunes: 0, spotifyOnly: 0 };
+  const enriched = [];
+  const seen = new Set();
+
+  for (const item of items || []) {
+    if (enriched.length >= maxItems) break;
+    const key = normalizeMetadataQuery(item.name, item.artists).toLowerCase();
+    if (!key || seen.has(key)) {
+      enriched.push(mergeEnrichment(item));
+      sources.spotifyOnly++;
+      continue;
+    }
+    seen.add(key);
+
+    const cacheKey = `pair:${key}`;
+    let pair = enrichCache.get(cacheKey);
+    if (pair === undefined) {
+      const mb = await fetchMusicBrainz(key, { userAgent: MB_USER_AGENT, cache: enrichCache });
+      const itunes = await fetchItunes(key, { cache: enrichCache });
+      pair = { mb, itunes };
+      enrichCache.set(cacheKey, pair);
+    }
+
+    const merged = mergeEnrichment(item, pair.mb, pair.itunes);
+    enriched.push(merged);
+    if (merged.enriched.source === "musicbrainz") sources.musicbrainz++;
+    else if (merged.enriched.source === "itunes") sources.itunes++;
+    else sources.spotifyOnly++;
+  }
+
+  return {
+    items: enriched,
+    sources,
+    suggested: suggestPlaylistMetadata(enriched, { genre }),
+  };
 }
 
 async function deleteUris(token, playlistId, uris) {
@@ -296,6 +352,10 @@ export function startServer() {
         const items = await collectTracks(token, playlistId, market, includeLocal);
         const backupPath = await writeBackup(items, backup.display);
         const flagged = items.filter((x) => x.reason);
+        const auto = AUTO_ENRICH || Boolean(body.autoEnrich);
+        const enriched = auto
+          ? await enrichCollected(items, { maxItems: 20, genre: body.genre || "hiphop" })
+          : null;
         return sendJson(res, 200, {
           playlistId,
           total: items.length,
@@ -303,6 +363,68 @@ export function startServer() {
           flaggedUris: flagged.filter((x) => x.deletable).map((x) => x.uri),
           backupPath,
           items,
+          ...(enriched ? { enrichment: { sources: enriched.sources }, suggested: enriched.suggested, enrichedItems: enriched.items } : {}),
+        });
+      }
+
+      // Why /api/enrich is separate and strictly read-only:
+      // free MusicBrainz/iTunes APIs enrich metadata but cannot edit playlists.
+      // No backup is written and no DELETE is called here.
+      if (req.method === "POST" && reqUrl.pathname === "/api/enrich") {
+        const body = await readBody(req);
+        const token = String(body.SPOTIFY_TOKEN || "").trim() || authState.token;
+        const playlistId = extractPlaylistId(body.playlist || body.SPOTIFY_PLAYLIST_ID);
+        const market = String(body.SPOTIFY_MARKET || "AZ").trim() || "AZ";
+        const includeLocal = Boolean(body.includeLocal);
+        const genre = String(body.genre || "").trim() || "hiphop";
+
+        if (!token) return sendJson(res, 401, { error: "Login with Spotify or provide SPOTIFY_TOKEN" });
+        if (!playlistId) return sendJson(res, 400, { error: "Valid playlist URL or ID is required" });
+
+        const items = await collectTracks(token, playlistId, market, includeLocal);
+        const enriched = await enrichCollected(items, { genre });
+        return sendJson(res, 200, {
+          playlistId,
+          total: items.length,
+          enrichedCount: enriched.items.length,
+          sources: enriched.sources,
+          suggested: enriched.suggested,
+          items: enriched.items,
+          readOnly: true,
+        });
+      }
+
+      // Why /api/auto-fix is the free one-click heal:
+      // Spotify's own `market=AZ` flag already reports location-restricted and
+      // broken tracks for free (is_playable === false / restrictions.reason /
+      // null / invalid URI). This endpoint combines scan -> backup -> chunked
+      // delete -> rescan in one action. No paid/premium API and no third-party
+      // write calls are involved.
+      if (req.method === "POST" && reqUrl.pathname === "/api/auto-fix") {
+        const body = await readBody(req);
+        const token = String(body.SPOTIFY_TOKEN || "").trim() || authState.token;
+        const playlistId = extractPlaylistId(body.playlist || body.SPOTIFY_PLAYLIST_ID);
+        const market = String(body.SPOTIFY_MARKET || "AZ").trim() || "AZ";
+        const includeLocal = Boolean(body.includeLocal);
+
+        if (!token) return sendJson(res, 401, { error: "Login with Spotify or provide SPOTIFY_TOKEN" });
+        if (!playlistId) return sendJson(res, 400, { error: "Valid playlist URL or ID is required" });
+        const backup = safeBackupPath(body.BACKUP_PATH);
+
+        const before = await collectTracks(token, playlistId, market, includeLocal);
+        const broken = before.filter((x) => x.deletable);
+        const backupPath = await writeBackup(before.filter((x) => x.reason), backup.display);
+        const removed = await deleteUris(token, playlistId, broken.map((x) => x.uri));
+        const after = await collectTracks(token, playlistId, market, includeLocal);
+
+        return sendJson(res, 200, {
+          playlistId,
+          market,
+          found: broken.length,
+          removed,
+          remainingFlagged: after.filter((x) => x.reason).length,
+          remainingItems: after,
+          backupPath,
         });
       }
 

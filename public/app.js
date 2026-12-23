@@ -17,9 +17,14 @@ const els = {
   selectBadBtn: document.getElementById("select-bad-btn"),
   clearBtn: document.getElementById("clear-btn"),
   deleteSelectedBtn: document.getElementById("delete-selected-btn"),
+  autoFixBtn: document.getElementById("auto-fix-btn"),
   advancedDryBtn: document.getElementById("advanced-dry-btn"),
   advancedCleanBtn: document.getElementById("advanced-clean-btn"),
   advancedSummary: document.getElementById("advanced-summary"),
+  autoEnrich: document.getElementById("auto-enrich"),
+  genre: document.getElementById("genre"),
+  enrichBtn: document.getElementById("enrich-btn"),
+  metadataSummary: document.getElementById("metadata-summary"),
 };
 
 function configBody() {
@@ -51,7 +56,7 @@ function escapeHtml(str) {
 }
 
 function setBusy(busy) {
-  for (const btn of [els.loadTracksBtn, els.deleteSelectedBtn, els.advancedDryBtn, els.advancedCleanBtn]) {
+  for (const btn of [els.loadTracksBtn, els.deleteSelectedBtn, els.autoFixBtn, els.advancedDryBtn, els.advancedCleanBtn, els.enrichBtn]) {
     btn.disabled = busy;
   }
 }
@@ -138,11 +143,17 @@ async function scanTracks() {
   try {
     const data = await api("/api/tracks", {
       method: "POST",
-      body: JSON.stringify({ playlist, ...configBody() }),
+      body: JSON.stringify({
+        playlist,
+        ...configBody(),
+        autoEnrich: els.autoEnrich.checked,
+        genre: els.genre.value,
+      }),
     });
     els.playlist.value = data.playlistId;
     els.summary.textContent =
-      `playlist: ${data.playlistId} | total: ${data.total} | flagged: ${data.flaggedCount} | backup: ${data.backupPath}`;
+      `playlist: ${data.playlistId} | market: ${els.market.value} | total: ${data.total} | flagged: ${data.flaggedCount} | backup: ${data.backupPath}` +
+      (data.suggested ? `\nsuggested (docs-only): ${data.suggested.name} — ${data.suggested.description}` : "");
     renderRows(data.items);
   } catch (err) {
     els.summary.textContent = `error: ${err.message}`;
@@ -175,6 +186,59 @@ async function deleteSelected() {
       `removed: ${data.removedCount} | backup: ${data.backupPath}; rescan to refresh the table.`;
   } catch (err) {
     els.summary.textContent = `error: ${err.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function autoFixBroken() {
+  const playlist = els.playlistSelect.value || els.playlist.value.trim();
+  if (!playlist) {
+    els.summary.textContent = "error: select or enter a playlist URL/ID";
+    return;
+  }
+  if (!confirm(`Auto-fix broken / market-restricted (${els.market.value}) tracks? A backup is written before deletion.`)) return;
+
+  setBusy(true);
+  els.summary.textContent = "scanning for broken tracks, writing backup, then cleaning...";
+  try {
+    const data = await api("/api/auto-fix", {
+      method: "POST",
+      body: JSON.stringify({ playlist, ...configBody() }),
+    });
+    els.playlist.value = data.playlistId;
+    els.summary.textContent =
+      `market: ${data.market} | found: ${data.found} | removed: ${data.removed} | remaining flagged: ${data.remainingFlagged} | backup: ${data.backupPath}`;
+    renderRows(data.remainingItems || []);
+  } catch (err) {
+    els.summary.textContent = `error: ${err.message}`;
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function findMetadata() {
+  const playlist = els.playlistSelect.value || els.playlist.value.trim();
+  if (!playlist) {
+    els.metadataSummary.textContent = "error: select or enter a playlist URL/ID";
+    return;
+  }
+
+  setBusy(true);
+  els.metadataSummary.textContent = "looking up free metadata (musicbrainz + itunes)...";
+  try {
+    const data = await api("/api/enrich", {
+      method: "POST",
+      body: JSON.stringify({ playlist, ...configBody(), genre: els.genre.value }),
+    });
+    const lines = [
+      `playlist: ${data.playlistId} | enriched: ${data.enrichedCount}/${data.total} | sources: musicbrainz ${data.sources.musicbrainz}, itunes ${data.sources.itunes}, spotify-only ${data.sources.spotifyOnly}`,
+      `suggested (docs-only): ${data.suggested.name}`,
+      data.suggested.description,
+    ];
+    els.metadataSummary.textContent = lines.join("\n");
+  } catch (err) {
+    els.metadataSummary.textContent = `error: ${err.message}`;
   } finally {
     setBusy(false);
   }
@@ -231,6 +295,8 @@ els.selectBadBtn.addEventListener("click", () => {
 });
 els.clearBtn.addEventListener("click", () => setSelection(() => false));
 els.deleteSelectedBtn.addEventListener("click", deleteSelected);
+els.autoFixBtn.addEventListener("click", autoFixBroken);
+els.enrichBtn.addEventListener("click", findMetadata);
 els.advancedDryBtn.addEventListener("click", () => advancedClean(false));
 els.advancedCleanBtn.addEventListener("click", () => advancedClean(true));
 

@@ -111,3 +111,205 @@ export async function spotifyFetch(token, url, options = {}, retries = 0, sleep 
 function defaultSleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+// ---------------------------------------------------------------------------
+// Free, read-only catalog metadata enrichment (MusicBrainz + iTunes Search).
+// Why these APIs only:
+// Both are free and need no paid/premium tier, and both are read-only. They can
+// verify/enrich track & artist metadata, but they CANNOT edit Spotify playlists.
+// All playlist writes stay in the existing Spotify OAuth code; no paid API path
+// is introduced anywhere.
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_MUSICBRAINZ_USER_AGENT = "spotify-playlist-cleaner/1.0.0 (local tool)";
+export const MUSICBRAINZ_BASE = "https://musicbrainz.org/ws/2";
+export const ITUNES_BASE = "https://itunes.apple.com";
+
+const AZ_TRANSLIT = {
+  ə: "e", Ə: "E", ş: "s", Ş: "S", ğ: "g", Ğ: "G",
+  ı: "i", İ: "I", ö: "o", Ö: "O", ü: "u", Ü: "U",
+  ç: "c", Ç: "C",
+};
+
+function cleanText(value) {
+  return String(value ?? "")
+    .replace(/[əƏşŞğĞıİöÖüÜçÇ]/g, (ch) => AZ_TRANSLIT[ch])
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9 &'-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function normalizeMetadataQuery(name, artists = []) {
+  const artistPart = Array.isArray(artists)
+    ? artists.map(cleanText).filter(Boolean).join(" ")
+    : cleanText(artists);
+  const title = cleanText(name);
+  return [artistPart, title].filter(Boolean).join(" ").slice(0, 200);
+}
+
+// Why a tiny in-memory cache:
+// repeated scans of the same playlist must not re-hit free APIs or trip
+// MusicBrainz's 1 req/s rule. No database or disk persistence needed.
+export function createCache(ttlMs = 10 * 60_000, maxEntries = 500) {
+  const store = new Map();
+  return {
+    get(key) {
+      const hit = store.get(key);
+      if (!hit) return undefined;
+      if (Date.now() > hit.expires) {
+        store.delete(key);
+        return undefined;
+      }
+      return hit.value;
+    },
+    set(key, value) {
+      if (store.size >= maxEntries) store.delete(store.keys().next().value);
+      store.set(key, { value, expires: Date.now() + ttlMs });
+    },
+    get size() {
+      return store.size;
+    },
+  };
+}
+
+async function freeFetchJson(url, { fetchImpl = fetch, headers = {}, timeoutMs = 8000, retries = 0, sleep = defaultSleep } = {}) {
+  const res = await fetchImpl(url, {
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+
+  if (res.status === 429 && retries < 3) {
+    const retryAfter = Number(res.headers.get("retry-after") || "1");
+    await sleep((Number.isFinite(retryAfter) ? retryAfter : 1) * 1000);
+    return freeFetchJson(url, { fetchImpl, headers, timeoutMs, retries: retries + 1, sleep });
+  }
+  if (!res.ok) return null;
+  return res.json().catch(() => null);
+}
+
+export async function fetchMusicBrainz(query, options = {}) {
+  const {
+    userAgent = DEFAULT_MUSICBRAINZ_USER_AGENT,
+    base = MUSICBRAINZ_BASE,
+    fetchImpl = fetch,
+    cache,
+    minIntervalMs = 1000,
+    sleep = defaultSleep,
+  } = options;
+  const q = normalizeMetadataQuery(query);
+  if (!q) return null;
+  const key = `mb:${q.toLowerCase()}`;
+  if (cache?.get(key) !== undefined) return cache.get(key);
+
+  if (minIntervalMs > 0) await sleep(minIntervalMs);
+  const url = `${base}/recording?query=${encodeURIComponent(q)}&fmt=json&limit=1`;
+  const data = await freeFetchJson(url, {
+    fetchImpl,
+    headers: { "User-Agent": userAgent, Accept: "application/json" },
+    sleep,
+  }).catch(() => null);
+
+  const rec = data?.recordings?.[0] ?? null;
+  const result = rec
+    ? {
+        source: "musicbrainz",
+        title: rec.title || null,
+        artists: (rec["artist-credit"] || []).map((c) => c.name || c.artist?.name).filter(Boolean).join(", ") || null,
+        album: rec.releases?.[0]?.title || null,
+        id: rec.id || null,
+      }
+    : null;
+  if (cache) cache.set(key, result);
+  return result;
+}
+
+export async function fetchItunes(query, options = {}) {
+  const { base = ITUNES_BASE, fetchImpl = fetch, cache, sleep = defaultSleep } = options;
+  const q = normalizeMetadataQuery(query);
+  if (!q) return null;
+  const key = `itunes:${q.toLowerCase()}`;
+  if (cache?.get(key) !== undefined) return cache.get(key);
+
+  const url = `${base}/search?term=${encodeURIComponent(q)}&entity=song&limit=1`;
+  const data = await freeFetchJson(url, { fetchImpl, sleep }).catch(() => null);
+  const hit = data?.results?.[0] ?? null;
+  const result = hit
+    ? {
+        source: "itunes",
+        title: hit.trackName || null,
+        artists: hit.artistName || null,
+        album: hit.collectionName || null,
+        year: hit.releaseDate ? String(hit.releaseDate).slice(0, 4) : null,
+        genre: hit.primaryGenreName || null,
+        id: hit.trackId ?? null,
+      }
+    : null;
+  if (cache) cache.set(key, result);
+  return result;
+}
+
+// Why merge in this order:
+// MusicBrainz is strongest for recording/artist identity, iTunes adds album,
+// year and genre, and Spotify always remains the fallback so no field is
+// ever `undefined` in backups or UI output.
+export function mergeEnrichment(track, mb = null, itunes = null) {
+  const artistsFromSpotify = (track?.artists || "").toString();
+  return {
+    uri: track?.uri ?? null,
+    name: track?.name ?? "unknown",
+    artists: artistsFromSpotify || "unknown",
+    reason: track?.reason ?? null,
+    deletable: Boolean(track?.deletable),
+    enriched: {
+      title: mb?.title || itunes?.title || track?.name || "unknown",
+      artists: mb?.artists || itunes?.artists || artistsFromSpotify || "unknown",
+      album: mb?.album || itunes?.album || null,
+      year: itunes?.year || null,
+      genre: itunes?.genre || null,
+      source: mb ? "musicbrainz" : itunes ? "itunes" : "spotify-only",
+    },
+  };
+}
+
+const DESCRIPTION_FILLERS = [
+  " curated for naming consistency and regularly audited for broken links, hidden tracks, and regional licensing grey-outs.",
+  " backups are written before every cleanup so temporary licensing dips never cause permanent losses.",
+  " descriptions stay documentation-only while the cleaner flags unavailable, restricted, local, and missing-uri tracks before any deletion.",
+  " kept tidy by auditing unplayable and restricted items so the sequence stays unbroken across markets and devices.",
+];
+
+function clampDescription(text, min = 270, max = 300) {
+  let out = text.toLowerCase().replace(/\s+/g, " ").trim();
+  for (const filler of DESCRIPTION_FILLERS) {
+    if (out.length >= min) break;
+    out += filler;
+  }
+  if (out.length > max) {
+    const cut = out.slice(0, max + 1);
+    const lastSpace = cut.lastIndexOf(" ");
+    out = (lastSpace > min ? cut.slice(0, lastSpace) : cut.slice(0, max)).replace(/[ ,.;:-]+$/, "");
+    if (!out.endsWith(".")) out += ".";
+  }
+  return out;
+}
+
+// Why suggestion-only:
+// the documented `for [genre].` + ~270–300 char standard guides curation, but
+// runtime code never renames or edits a Spotify playlist automatically.
+export function suggestPlaylistMetadata(items = [], { genre = "hiphop" } = {}) {
+  const cleanGenre = cleanText(genre).toLowerCase().replace(/[^a-z0-9 ]+/g, "").trim().replace(/\s+/g, " ") || "hiphop";
+  const genres = [...new Set((items || []).map((x) => x?.enriched?.genre).filter(Boolean))].slice(0, 3);
+  const years = (items || []).map((x) => x?.enriched?.year).filter(Boolean).sort();
+  const span = years.length >= 2 ? `${years[0]}-${years.at(-1)}` : years[0] || null;
+  const genreWord = genres.length ? genres.join(", ") : `${cleanGenre} cuts`;
+
+  const base =
+    `for ${cleanGenre}. a lowercase-only crate of ${genreWord} gathered from free catalog metadata` +
+    `${span ? ` spanning ${span}` : ""} for patient listening, deep digs, and uninterrupted sessions.`;
+  return {
+    name: `for ${cleanGenre}.`,
+    description: clampDescription(base),
+  };
+}

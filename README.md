@@ -13,6 +13,8 @@ Audit and remove unplayable, restricted, local, or broken tracks from a Spotify 
 - **Why owner-only Advanced Mode** — whole-account auto-clean checks `owner.id === me.id` server-side, so followed or collaborative playlists owned by others are never modified.
 - **Why flag these specific cases** — `null`/hidden tracks, local files (`includeLocal`), `is_playable === false`, `restrictions.reason`, and missing `spotify:track:` URIs are reported for audit; non-URI items are excluded from deletion to avoid invalid API calls.
 - **Why flat monochrome UI** — documentation-style layout with `color-scheme: light dark` and `currentColor` automatically follows `prefers-color-scheme` with no theme switcher, gradients, or external CSS.
+- **Why the free AZ / broken-track fix works without a paid API** — Spotify's own playlist-tracks endpoint with `market=AZ` already marks location-restricted and greyed-out tracks for free (`is_playable === false`, `restrictions.reason`, `null`/invalid entries). `POST /api/auto-fix` and the UI's **auto-fix broken (market)** button run scan → backup → 100-URI chunked delete → rescan in one action. No paid/premium tier or extended-quota API is used.
+- **Why 3rd-party APIs are enrichment-only (MusicBrainz + iTunes Search)** — both are free and read-only for track/artist metadata lookup, but they **cannot edit playlists** and require no paid account. `POST /api/enrich` (or `auto-enrich on scan`) only suggests lowercase `for [genre].` catalog metadata and enrichment counts; every playlist write stays in Spotify OAuth code.
 - **Why playlist naming & SEO standard is docs-only** — lowercase-only `for [genre].` names and ~270–300 character descriptions give curation consistency across hip-hop, boom bap, trap, drill, and regional underground playlists. Runtime code only audits and cleans; it never renames playlists or edits descriptions.
 
 ## Setup
@@ -70,10 +72,13 @@ npm publish --access public
 1. **Auth** — PKCE `login with spotify`, `refresh token`, `logout`, or an optional `SPOTIFY_TOKEN` override.
 2. **Playlist** — dropdown of your playlists plus URL/ID input; `scan tracks & backup` calls `/api/tracks`.
 3. **Env overrides** — `SPOTIFY_TOKEN`, `SPOTIFY_MARKET`, `BACKUP_PATH`, and `include local files`.
-4. **Tracks** — checkbox table with `select all`, `select all bad`, `clear selection`, and `delete selected` (`/api/remove`).
+4. **Tracks** — checkbox table with `select all`, `select all bad`, `clear selection`, `delete selected` (`/api/remove`), and **auto-fix broken (market)** (`/api/auto-fix`) for one-click AZ-restricted/broken cleanup with backup first.
 5. **Advanced mode** — `account dry-run` and `account auto-clean` (`/api/advanced-clean`) restricted to playlists where `owner.id === me.id`.
+6. **Catalog metadata (free, read-only)** — `auto-enrich on scan`, genre input, and `find metadata` (`/api/enrich`) using MusicBrainz + iTunes Search; suggestion only, never edits a playlist, no paid API.
 
-API endpoints: `/api/config`, `/auth/login`, `/callback`, `/api/refresh`, `/api/logout`, `/api/playlists`, `/api/tracks`, `/api/remove`, `/api/advanced-clean`.
+Optional `.env` keys: `MUSICBRAINZ_USER_AGENT=spotify-playlist-cleaner/1.0.0 (local tool)` and `ENABLE_AUTO_ENRICH=false`.
+
+API endpoints: `/api/config`, `/auth/login`, `/callback`, `/api/refresh`, `/api/logout`, `/api/playlists`, `/api/tracks`, `/api/enrich`, `/api/auto-fix`, `/api/remove`, `/api/advanced-clean`.
 
 ## Playlist naming & SEO standard (documentation / reference only)
 
