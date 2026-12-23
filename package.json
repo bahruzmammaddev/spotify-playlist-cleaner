@@ -9,7 +9,7 @@
     "node": ">=22.0.0"
   },
   "bin": {
-    "spotify-playlist-cleaner": "./bin/cli.mjs"
+    "spotify-playlist-cleaner": "bin/cli.mjs"
   },
   "files": [
     "bin/",
